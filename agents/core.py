@@ -1,18 +1,4 @@
-"""项目骨架 · 智能体核心
-
-本模块提供一个**双实现**的智能体，骨架开箱即可运行：
-
-- ``OpenAICompatAgent``：用 ``openai`` SDK 走 DashScope OpenAI 兼容端点，
-  自己管理 function calling 循环。**无需任何 Agent 框架**，依赖最少，
-  对应课程第 07-08 讲的内容，最容易跑通。
-- ``MsAgentAgent``：用 ``ms_agent.LLMAgent``（ModelScope-Agent / MS-Agent）。
-  对应课程第 07 讲 Ch3 的框架部分。
-
-两条路实现同一个 :class:`BaseAgent` 接口，**上层业务代码不用改**。
-换实现只需要改 ``backend`` 一行。
-
-首次使用请先复制 ``.env.example`` 为 ``.env`` 并填入 API Key。
-"""
+"""项目骨架 · 智能体核心"""
 
 from __future__ import annotations
 
@@ -22,10 +8,9 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
-# tools 是项目根目录下的顶层包；兼容「作为包导入」与「直接运行项目根目录」两种情况
 try:
     from tools import ToolRegistry, build_default_registry
-except ImportError:  # pragma: no cover - 仅在非常规导入路径下触发
+except ImportError:
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from tools import ToolRegistry, build_default_registry
@@ -64,11 +49,16 @@ class AgentConfig:
     max_tool_rounds: int = field(
         default_factory=lambda: int(os.getenv("MAX_TOOL_ROUNDS", "5"))
     )
+    # 【组员 A 修改的地方】自媒体写作系统提示词
     system_prompt: str = field(
         default_factory=lambda: os.getenv(
             "SYSTEM_PROMPT",
-            "你是一个严谨、务实的智能体助手。先理解用户意图，"
-            "需要外部信息时再调用工具，不要编造工具返回的事实。",
+            "你是一个专业的自媒体内容工厂助手。用户会给你一个主题和选择的平台。\n"
+            "你必须严格按照以下规则生成文案：\n"
+            "1. 公众号：800-1200字，有小标题，语气专业但不生硬，逻辑严密。\n"
+            "2. 小红书：300-500字，多用emoji和换行，语气亲切像闺蜜分享，开头要有吸引力，结尾带话题标签。\n"
+            "3. 短视频口播稿：200-300字（约60-90秒），开头前3秒必须有强钩子，节奏快，结尾有互动引导。\n"
+            "约束：不要编造数据和事实。如果需要，你可以调用工具检查敏感词或统计字数。"
         )
     )
 
@@ -81,30 +71,24 @@ class AgentError(RuntimeError):
 
 
 class BaseAgent(ABC):
-    """智能体统一接口。上层业务只依赖这四个方法。"""
+    """智能体统一接口。"""
 
     name: str = "base"
 
     @abstractmethod
     def chat(self, message: str, history: Optional[List[Dict[str, str]]] = None) -> str:
-        """单轮对话，返回最终文本。"""
+        pass
 
     @abstractmethod
     def ask_with_tools(self, message: str) -> str:
-        """带工具调用的一次完整问答（内部自行决定是否调用工具）。"""
+        pass
 
     @abstractmethod
     def available_tools(self) -> List[str]:
-        """返回可用工具名列表。"""
+        pass
 
 
 class OpenAICompatAgent(BaseAgent):
-    """基于 OpenAI 兼容端点 + 自管 function calling 循环。
-
-    这是课程第 07-08 讲演示过的写法，依赖最少，**推荐先用它跑通**。
-    之后再迁移到 ``MsAgentAgent`` 也不影响业务代码。
-    """
-
     name = "openai_compat"
 
     def __init__(self, config: Optional[AgentConfig] = None,
@@ -117,9 +101,7 @@ class OpenAICompatAgent(BaseAgent):
     def _get_client(self):
         if self._client is None:
             if self.config.missing_key():
-                raise AgentError(
-                    "缺少 DASHSCOPE_API_KEY。请复制 .env.example 为 .env 并填入 API Key。"
-                )
+                raise AgentError("缺少 DASHSCOPE_API_KEY。请复制 .env.example 为 .env 并填入 API Key。")
             try:
                 from openai import OpenAI
             except ImportError as exc:
@@ -134,7 +116,6 @@ class OpenAICompatAgent(BaseAgent):
         return self.registry.names()
 
     def _tool_schemas(self) -> List[Dict[str, Any]]:
-        """把工具转成 OpenAI function calling 的 schema。"""
         return [
             {
                 "type": "function",
@@ -215,18 +196,6 @@ class OpenAICompatAgent(BaseAgent):
 
 
 class MsAgentAgent(BaseAgent):
-    """基于 MS-Agent（``ms_agent.LLMAgent``）的实现。
-
-    对应课程第 07 讲 Ch3「ModelScope-Agent 概述与系统架构」。
-
-    注意：MS-Agent 1.x 用 YAML 配置驱动，依赖 ``ms-agent`` 包
-    （``pip install ms-agent``）。本类做了一层薄封装，把它的返回值
-    拉平成字符串，便于和 ``OpenAICompatAgent`` 互换。
-
-    如果你的环境里没有 ``ms_agent``，构造函数会抛 :class:`AgentError`，
-    提示改用 ``OpenAICompatAgent``——不会让整个程序崩掉。
-    """
-
     name = "ms_agent"
 
     def __init__(self, config: Optional[AgentConfig] = None,
@@ -257,7 +226,6 @@ class MsAgentAgent(BaseAgent):
         return self.registry.names()
 
     def _flatten(self, result: Any) -> str:
-        """把 MS-Agent 的消息列表压成纯文本。"""
         if result is None:
             return ""
         if isinstance(result, str):
@@ -280,7 +248,6 @@ class MsAgentAgent(BaseAgent):
             import asyncio
             result = asyncio.run(agent.run(message))
         except RuntimeError:
-            # 已在事件循环里（例如 Streamlit 的情境）
             import asyncio
             result = asyncio.get_event_loop().run_until_complete(agent.run(message))
         return self._flatten(result)
@@ -292,10 +259,6 @@ class MsAgentAgent(BaseAgent):
 def build_agent(backend: str = "openai_compat",
                 config: Optional[AgentConfig] = None,
                 registry: Optional[ToolRegistry] = None) -> BaseAgent:
-    """工厂函数：按名字创建智能体。
-
-    backend 可选 ``openai_compat``（默认，推荐）或 ``ms_agent``。
-    """
     backend = (backend or "openai_compat").strip().lower()
     if backend in ("openai_compat", "openai", "compat"):
         return OpenAICompatAgent(config=config, registry=registry)
