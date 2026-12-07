@@ -1,15 +1,4 @@
-"""项目骨架 · 工具层
-
-把「函数」包装成智能体可调用的工具，并统一成 OpenAI function calling 的 schema。
-
-新增一个工具只要三步：
-
-1. 在本文件里写一个普通函数（参数要有类型和默认值）；
-2. 在 :func:`build_default_registry` 里用 ``registry.register(函数)`` 注册；
-3. 在函数 docstring 里写清楚「什么时候该调用我」——模型靠它决定是否调用。
-
-工具函数的第一个参数必须是 ``args: dict``，这样才能统一调用。
-"""
+"""项目骨架 · 工具层"""
 
 from __future__ import annotations
 
@@ -35,7 +24,7 @@ class Tool:
     def __call__(self, args: Dict[str, Any]) -> Any:
         try:
             return self.func(args)
-        except Exception as exc:  # 工具出错不应该让整个智能体崩
+        except Exception as exc:
             raise ToolError(f"工具 {self.name} 执行失败：{exc}") from exc
 
     def to_schema(self) -> Dict[str, Any]:
@@ -58,8 +47,6 @@ class ToolRegistry:
     def register(self, func: Callable[[Dict[str, Any]], Any], name: Optional[str] = None,
                  description: Optional[str] = None,
                  parameters: Optional[Dict[str, Any]] = None) -> Callable:
-        """注册一个工具。装饰器用法。"""
-
         tool = Tool(
             func=func,
             name=name or func.__name__,
@@ -79,7 +66,6 @@ class ToolRegistry:
         return list(self._tools.keys())
 
     def call(self, name: str, args: Optional[Dict[str, Any]] = None) -> str:
-        """调用工具，返回给模型看的文本。"""
         tool = self._tools.get(name)
         if tool is None:
             return json.dumps(
@@ -96,14 +82,46 @@ class ToolRegistry:
 
 
 # --------------------------------------------------------------------------
-# 示例工具：在这里换成你自己的业务工具
+# 下面是组员 B 新增的业务工具
 # --------------------------------------------------------------------------
 
-def calculator(args: Dict[str, Any]) -> Dict[str, Any]:
-    """计算数学表达式。当用户要求算数、求值、百分比时调用。
+def check_sensitive_words(args: Dict[str, Any]) -> Dict[str, Any]:
+    """检查文案中是否包含常见敏感词/违禁词。当用户要求合规检查时调用。"""
+    text = str(args.get("text", ""))
+    if not text:
+        raise ToolError("text 不能为空")
+    sensitive = ["最", "第一", "绝对", "100%", "根治", "永不复发"] 
+    hits = [w for w in sensitive if w in text]
+    return {"命中敏感词": hits if hits else "无", "建议": "请人工复核" if hits else "通过"}
 
-    参数：expression（字符串），如 "2*3+1"
-    """
+def count_words_by_platform(args: Dict[str, Any]) -> Dict[str, Any]:
+    """按平台规则统计文案字数是否达标。当生成后需要校验篇幅时调用。"""
+    text = str(args.get("text", ""))
+    platform = str(args.get("platform", "小红书"))
+    rules = {"公众号": (800, 1200), "小红书": (300, 500), "短视频口播稿": (200, 300)}
+    low, high = rules.get(platform, (0, 9999))
+    length = len(text)
+    status = "达标" if low <= length <= high else "需调整"
+    return {"平台": platform, "字数": length, "规则范围": f"{low}-{high}", "状态": status}
+
+def generate_titles(args: Dict[str, Any]) -> Dict[str, Any]:
+    """根据主题生成多个备选标题。当用户需要标题灵感时调用。"""
+    topic = str(args.get("topic", "")).strip()
+    platform = str(args.get("platform", "小红书"))
+    if not topic:
+        raise ToolError("topic 不能为空")
+    templates = [
+        f"关于{topic}，我踩过的3个坑",
+        f"{topic}入门指南：从0到1",
+        f"为什么你做的{topic}总是没效果？",
+        f"干货｜{topic}的5个关键细节",
+    ]
+    if platform == "短视频口播稿":
+        templates = [f"3秒告诉你{topic}怎么做"] + templates[:3]
+    return {"备选标题": templates}
+
+def calculator(args: Dict[str, Any]) -> Dict[str, Any]:
+    """计算数学表达式。当用户要求算数、求值、百分比时调用。"""
     expression = str(args.get("expression", "")).strip()
     if not expression:
         raise ToolError("expression 不能为空")
@@ -114,7 +132,6 @@ def calculator(args: Dict[str, Any]) -> Dict[str, Any]:
         expression = expression.replace("^", "**")
     expression = expression.replace("%", "/100*")
     try:
-        # 安全求值：不用 eval 的任意代码执行
         result = _safe_eval(expression)
     except Exception as exc:
         raise ToolError(f"表达式无法计算：{exc}") from exc
@@ -122,9 +139,7 @@ def calculator(args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _safe_eval(expr: str) -> float:
-    """只允许数字与四则运算的安全求值（不用 eval 的任意代码执行）。"""
     tree = ast.parse(expr, mode="eval")
-
     def _eval(node: ast.AST) -> float:
         if isinstance(node, ast.Expression):
             return _eval(node.body)
@@ -140,30 +155,21 @@ def _safe_eval(expr: str) -> float:
                 return -value
         if isinstance(node, ast.BinOp):
             left, right = _eval(node.left), _eval(node.right)
-            if isinstance(node.op, ast.Add):
-                return left + right
-            if isinstance(node.op, ast.Sub):
-                return left - right
-            if isinstance(node.op, ast.Mult):
-                return left * right
+            if isinstance(node.op, ast.Add): return left + right
+            if isinstance(node.op, ast.Sub): return left - right
+            if isinstance(node.op, ast.Mult): return left * right
             if isinstance(node.op, ast.Div):
-                if right == 0:
-                    raise ToolError("除数不能为 0")
+                if right == 0: raise ToolError("除数不能为 0")
                 return left / right
             if isinstance(node.op, ast.Pow):
-                if abs(left) > 1e6 or abs(right) > 100:
-                    raise ToolError("幂运算数值过大")
+                if abs(left) > 1e6 or abs(right) > 100: raise ToolError("幂运算数值过大")
                 return left ** right
         raise ToolError("表达式只支持 + - * / ** 和括号")
-
     return _eval(tree)
 
 
 def text_statistics(args: Dict[str, Any]) -> Dict[str, Any]:
-    """统计一段文本的字符数、词数、行数。当用户要求统计文本篇幅时调用。
-
-    参数：text（字符串）
-    """
+    """统计一段文本的字符数、词数、行数。当用户要求统计文本篇幅时调用。"""
     text = str(args.get("text", ""))
     if not text:
         raise ToolError("text 不能为空")
@@ -178,35 +184,34 @@ def text_statistics(args: Dict[str, Any]) -> Dict[str, Any]:
         "平均句长": round(len(text) / max(1, text.count("。") + text.count(".") + text.count("！") + text.count("?")), 2),
     }
 
-
 def build_default_registry() -> ToolRegistry:
-    """构造默认工具注册表。**在这里加你自己的工具。**"""
+    """构造默认工具注册表。"""
     registry = ToolRegistry()
 
     registry.register(
-        calculator,
-        name="calculator",
-        description="计算数学表达式。当用户要求算数、求值、百分比时调用。",
-        parameters={
-            "type": "object",
-            "properties": {
-                "expression": {"type": "string", "description": "要计算的表达式，如 2*3+1"},
-            },
-            "required": ["expression"],
-        },
+        calculator, name="calculator", description="计算数学表达式。当用户要求算数、求值、百分比时调用。",
+        parameters={"type": "object", "properties": {"expression": {"type": "string"}}, "required": ["expression"]},
     )
-
     registry.register(
-        text_statistics,
-        name="text_statistics",
-        description="统计一段文本的字符数、词数、行数。当用户要求统计文本篇幅时调用。",
-        parameters={
-            "type": "object",
-            "properties": {
-                "text": {"type": "string", "description": "要统计的文本"},
-            },
-            "required": ["text"],
-        },
+        text_statistics, name="text_statistics", description="统计一段文本的字符数、词数、行数。",
+        parameters={"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+    )
+    
+    # 【组员 B 注册的新工具】
+    registry.register(
+        check_sensitive_words, name="check_sensitive_words",
+        description="检查文案中是否包含常见敏感词/违禁词。当用户要求合规检查时调用。",
+        parameters={"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+    )
+    registry.register(
+        count_words_by_platform, name="count_words_by_platform",
+        description="按平台规则统计文案字数是否达标。当生成后需要校验篇幅时调用。",
+        parameters={"type": "object", "properties": {"text": {"type": "string"}, "platform": {"type": "string"}}, "required": ["text", "platform"]},
+    )
+    registry.register(
+        generate_titles, name="generate_titles",
+        description="根据主题生成多个备选标题。当用户需要标题灵感时调用。",
+        parameters={"type": "object", "properties": {"topic": {"type": "string"}, "platform": {"type": "string"}}, "required": ["topic", "platform"]},
     )
 
     return registry
