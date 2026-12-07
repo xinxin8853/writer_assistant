@@ -1,29 +1,18 @@
-"""项目骨架 · 前端界面
-
-用 Streamlit 做最小可用的 Web 界面。对应课程第 08 讲的工具实作部分。
-
-运行：
-
-    streamlit run app.py
-"""
+"""项目骨架 · 前端界面"""
 
 from __future__ import annotations
 
 import os
 import sys
 
-# 保证可以从项目根目录 import agents / tools
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import streamlit as st  # noqa: E402
+import streamlit as st
 
-from agents.core import AgentError, build_agent  # noqa: E402
-from tools import build_default_registry  # noqa: E402
+from agents.core import AgentError, build_agent
+from tools import build_default_registry
 
-st.set_page_config(page_title="期末大作业 · 智能体 Demo", page_icon="🤖", layout="wide")
-
-st.title("🤖 智能体 Demo")
-st.caption("期末大作业项目骨架 · 替换成你自己的业务逻辑")
+st.set_page_config(page_title="自媒体内容工厂", page_icon="✍️", layout="wide")
 
 # ---- 侧边栏配置 ----
 with st.sidebar:
@@ -31,11 +20,14 @@ with st.sidebar:
     backend = st.selectbox(
         "Agent 后端",
         ["openai_compat", "ms_agent"],
-        help="openai_compat：OpenAI 兼容端点 + 自管 function calling（依赖最少，推荐先用它跑通）；"
-             "ms_agent：ModelScope-Agent 框架",
+        help="推荐先用 openai_compat 跑通。"
     )
     model = st.text_input("模型", value=os.getenv("MODEL_NAME", "qwen-max"))
     st.caption("API Key 从 .env 读取，不在界面上显示。")
+    
+    # 【组员 C 增加平台选择】
+    platform = st.selectbox("选择发布平台", ["小红书", "公众号", "短视频口播稿"])
+    
     if st.button("清空对话"):
         st.session_state.messages = []
 
@@ -48,7 +40,7 @@ if "agent" not in st.session_state or st.session_state.get("_backend") != backen
     try:
         st.session_state.agent = build_agent(backend=backend, registry=registry)
         st.session_state._backend = backend
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         st.error(f"初始化失败：{exc}")
         st.session_state.agent = None
 
@@ -60,26 +52,34 @@ with st.expander("可用工具", expanded=False):
     else:
         st.write("（智能体未初始化）")
 
-# ---- 对话区 ----
+# ---- 主界面（组员 C 改造）----
+st.title("✍️ 自媒体内容工厂")
+st.caption("输入一个主题，选择平台，一键生成爆款文案")
+
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
 
-if prompt := st.chat_input("输入你的问题，例如：帮我算一下 (128*3)/4"):
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user"):
-        st.markdown(prompt)
+with st.form("my_form", clear_on_submit=True):
+    topic = st.text_input("请输入你的文案主题（例如：秋季养生、新手化妆）：")
+    submitted = st.form_submit_button("🚀 开始生成")
 
+if submitted and topic:
+    st.session_state.messages.append({"role": "user", "content": f"主题：{topic}，平台：{platform}"})
+    with st.chat_message("user"):
+        st.markdown(f"**主题**：{topic}\n\n**平台**：{platform}")
+        
     with st.chat_message("assistant"):
         if agent is None:
             st.warning("智能体未初始化，请检查配置。")
         else:
             try:
-                with st.spinner("思考中…"):
+                with st.spinner("AI 疯狂码字中，请稍候…"):
+                    prompt = f"请为「{topic}」写一篇{platform}文案。写完后，请务必调用 check_sensitive_words 和 count_words_by_platform 进行自检。"
                     answer = agent.ask_with_tools(prompt)
                 st.markdown(answer)
                 st.session_state.messages.append({"role": "assistant", "content": answer})
             except AgentError as exc:
                 st.error(f"运行失败：{exc}")
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 st.error(f"意外错误：{exc}")
