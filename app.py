@@ -75,11 +75,11 @@ if submitted and topic:
         else:
             try:
                 with st.spinner("AI 疯狂码字中，请稍候…"):
-                    prompt = f"请为「{topic}」写一篇{platform}文案。写完后，请务必调用 check_sensitive_words 和 count_words_by_platform 进行自检。"
+                    # 这里加了强制输出正文的要求
+                    prompt = f"请为「{topic}」写一篇{platform}文案。请注意：请在回答的开头完整输出你生成的文案全文，然后再输出自检结果（敏感词和字数检查）。"
                     answer = agent.ask_with_tools(prompt)
+                
                 st.markdown(answer)
                 st.session_state.messages.append({"role": "assistant", "content": answer})
-            except AgentError as exc:
-                st.error(f"运行失败：{exc}")
             except Exception as exc:
                 st.error(f"意外错误：{exc}")
